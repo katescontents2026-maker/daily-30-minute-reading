@@ -5,6 +5,11 @@ on:
     - cron: "0 7 * * *"
       timezone: "Asia/Seoul"
   workflow_dispatch:
+    inputs:
+      notify:
+        description: "Send the current issue link to KakaoTalk"
+        type: boolean
+        default: false
 
 permissions: {}
 
@@ -51,20 +56,53 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    outputs:
+      new_issue: ${{ steps.publication.outputs.new_issue }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
           ref: ${{ github.event.repository.default_branch }}
       - name: Record the published date
+        id: publication
         env:
           ISSUE_DATE: ${{ needs.build.outputs.issue-date }}
         run: |
           echo "$ISSUE_DATE" > latest-publication.txt
           git add latest-publication.txt
           if git diff --cached --quiet; then
+            echo "new_issue=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git commit -m "Publish the reading for $ISSUE_DATE"
           git push
+          echo "new_issue=true" >> "$GITHUB_OUTPUT"
+
+  notify:
+    needs: [build, deploy, record]
+    if: vars.KAKAO_TALK_PAUSED != 'true' && (needs.record.outputs.new_issue == 'true' || inputs.notify == true)
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Prepare the message for the published issue
+        id: kakao
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE_DATE: ${{ needs.build.outputs.issue-date }}
+          KAKAO_TALK_CONFIG: ${{ secrets.KAKAO_TALK_CONFIG }}
+        run: node tools/kakao-notify.mjs prepare
+      - name: Keep encrypted Kakao refresh state
+        uses: actions/upload-artifact@v7.0.0
+        with:
+          name: ${{ steps.kakao.outputs.artifact_name }}
+          path: ${{ runner.temp }}/kakao-refresh-state.json
+          overwrite: true
+          if-no-files-found: error
+      - name: Send the link to KakaoTalk
+        run: node tools/kakao-notify.mjs send
