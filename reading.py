@@ -55,13 +55,21 @@ def reading_cards(books, day_number):
         if cycle >= 2 and cycle % 2 == 0:
             question = f"{question} 오늘 읽은 다른 책에서 이 질문에 답할 단서를 하나 찾아 보세요."
         paragraphs = "\n".join(f"<p>{escape(line)}</p>" for line in note.split("\n\n"))
+        edition = "한국어 발췌 번역" if book["language"] == "영어" else "작품을 바탕으로 쓴 글"
         cards.append(f'''<section class="reading" aria-labelledby="reading-{position}">
-  <p class="label">{escape(book['field'])} · 6분</p>
-  <h2 id="reading-{position}">{escape(part)}</h2>
-  <p class="book">《{escape(book['title'])}》 · {escape(book['author'])}</p>
-  <div class="reading-text">{paragraphs}</div>
-  <p class="prompt">{escape(question)}</p>
-  <a class="source" href="{escape(url or book['url'], quote=True)}">{escape(book['language'])} 원문 읽기</a>
+  <header class="reading-heading">
+    <p class="label">{escape(book['field'])} · 6분</p>
+    <h2 id="reading-{position}">{escape(part)}</h2>
+  </header>
+  <div class="reading-copy">
+    <p class="book">《{escape(book['title'])}》 · {escape(book['author'])} · {edition}</p>
+    <div class="reading-text">{paragraphs}</div>
+    <details class="reflection">
+      <summary>읽고 나서</summary>
+      <p>{escape(question)}</p>
+    </details>
+    <a class="source" href="{escape(url or book['url'], quote=True)}">출처</a>
+  </div>
 </section>''')
     return "\n".join(cards)
 
@@ -70,7 +78,7 @@ def date_label(day):
     return f"{day.year}년 {day.month}월 {day.day}일"
 
 
-def issue(books, day, start):
+def issue(books, day, start, *, home=False):
     stamp = date_label(day)
     day_number = (day - start).days
     heading = f"{stamp} 독서"
@@ -80,14 +88,12 @@ def issue(books, day, start):
     )
     body = f'''<article>
   <header class="intro">
-    <a class="back" href="../">블로그 홈</a>
     <h1>{heading}</h1>
-    <p>마음이 가는 이야기부터 시작하세요. 한 이야기에 6분씩, 하루에 다섯 이야기를 읽습니다.</p>
     <nav aria-label="이 글의 분야"><ul class="issue-topics">{topic_links}</ul></nav>
   </header>
   <div class="readings">{reading_cards(books, day_number)}</div>
 </article>'''
-    return layout(f"{heading} | {TITLE}", body, "../", "issue")
+    return layout(TITLE if home else f"{heading} | {TITLE}", body, "" if home else "../", "home" if home else "issue")
 
 
 def issue_rows(books, days, start):
@@ -104,48 +110,12 @@ def issue_rows(books, days, start):
     return '\n'.join(rows)
 
 
-def homepage(books, days, start):
-    latest = days[0]
-    picks = selections(books, (latest - start).days)
-    topics = ''.join(
-        f'''<li><a href="{latest.isoformat()}/#reading-{position}">
-  <span>{escape(book['field'])}</span>{escape(reading[0])}
-</a></li>'''
-        for position, (book, reading) in enumerate(picks)
-    )
-    older = days[1:6]
-    recent = ""
-    if older:
-        recent = f'''<section class="recent" aria-labelledby="recent-title">
-  <div class="section-head"><h2 id="recent-title">지난 글</h2><a href="archive.html">전체 보기</a></div>
-  <ul class="post-list">{issue_rows(books, older, start)}</ul>
-</section>'''
-    body = f'''<header class="blog-intro">
-  <div class="hero-copy">
-    <h1>아침 30분 <br>독서</h1>
-    <p>서로 다른 다섯 분야를 매일 6분씩 읽습니다.</p>
-    <a class="read-button" href="{latest.isoformat()}/">오늘 글 읽기</a>
-  </div>
-  <img class="cover" src="morning-cover.jpg" alt="" width="1536" height="1024">
-</header>
-<section class="featured" aria-labelledby="featured-title">
-  <div class="section-head">
-    <h2 id="featured-title">오늘의 다섯 이야기</h2>
-    <time datetime="{latest.isoformat()}">{date_label(latest)}</time>
-  </div>
-  <ul class="topic-list">{topics}</ul>
-</section>
-{recent}'''
-    return layout(TITLE, body, page="home")
-
-
 def build(start, end, output):
     if end < start:
         raise ValueError("The publication date precedes the first issue.")
     books = json.loads((ROOT / "books.json").read_text(encoding="utf-8"))
     output.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(ROOT / "style.css", output / "style.css")
-    shutil.copyfile(ROOT / "morning-cover.jpg", output / "morning-cover.jpg")
     days = []
     for offset in range((end - start).days + 1):
         day = start + timedelta(days=offset)
@@ -156,7 +126,7 @@ def build(start, end, output):
     days.reverse()
     archive = f'<h1>지난 글</h1><ul class="post-list">{issue_rows(books, days, start)}</ul>'
     (output / "archive.html").write_text(layout(f"지난 글 | {TITLE}", archive, page="archive"), encoding="utf-8")
-    (output / "index.html").write_text(homepage(books, days, start), encoding="utf-8")
+    (output / "index.html").write_text(issue(books, end, start, home=True), encoding="utf-8")
 
 
 def main():
